@@ -44,7 +44,7 @@ small{color:var(--mut)}
 <p>If you do not agree with the use of your data now that you know this, send your code <b id="codeOut"></b> to [TEAM E-MAIL] and we will delete it. You can now close this page.</p></section>
 
 <script>
-const CFG={URL:"PASTE_APPS_SCRIPT_URL_HERE",N:40,PATH:"videos/v",EXT:".mp4",SESSION_MS:360000,THRESH_MS:3000};
+const CFG={URL:"https://script.google.com/macros/s/AKfycbwA9qMAUUkpnThMYnyj-bQjUUABsj-TYWeqKNZlDeiWj9AdoaZL8khGOwMa0wdaG2uQxA/exec",N:40,PATH:"videos/v",EXT:".mp4",SESSION_MS:360000,THRESH_MS:3000};
 const $=id=>document.getElementById(id);
 const COND=(new URLSearchParams(location.search).get('c')||(Math.random()<.5?'A':'B')).toUpperCase()==='B'?'B':'A';
 const CODE=Math.random().toString(36).slice(2,8).toUpperCase();
