@@ -37,7 +37,7 @@
 <script>
 /* ============ EINSTELLUNGEN ============ */
 const CFG = {
-  SHEET_URL: "https://script.google.com/macros/s/AKfycbwA9qMAUUkpnThMYnyj-bQjUUABsj-TYWeqKNZlDeiWj9AdoaZL8khGOwMa0wdaG2uQxA/exec",
+  URL: "HIER_APPS_SCRIPT_EXEC_URL_EINFUEGEN",   // /exec-URL der Apps-Script-Web-App
   SESSION_SECONDS: 480,          // Feed-Dauer, für beide Gruppen gleich
   COUNT_MS: 3000,                // Video zählt erst, wenn es >= 3 s im Fokus war
   VIDEOS: [                      // YouTube-Shorts-IDs (nur der Teil nach /shorts/), mind. 40 Stück
@@ -50,8 +50,18 @@ const CFG = {
 const app = document.getElementById("app");
 const params = new URLSearchParams(location.search);
 const cond = ["control","counter"].includes(params.get("c")) ? params.get("c") : (Math.random() < .5 ? "control" : "counter");
-const S = { id: (crypto.randomUUID ? crypto.randomUUID() : String(Date.now())), cond, pre:{}, post:{}, feed:{}, hidden:0 };
-document.addEventListener("visibilitychange", () => { if (document.hidden) S.hidden++; });
+const S = { id: "P" + Math.random().toString(36).slice(2, 8).toUpperCase(), cond, pre:{}, post:{}, meta:{}, hidden:0 };
+const EV = []; let T0 = 0, sent = 0, feeding = false;
+const ev = (type, x) => { if (feeding) EV.push(Object.assign({ t: Date.now() - T0, type }, x)); };
+document.addEventListener("visibilitychange", () => { if (document.hidden) S.hidden++; ev(document.hidden ? "tab_hidden" : "tab_visible"); });
+
+/* Sendet {code, cond, final, pre, post, meta, events}; events nur die seit dem letzten Senden neuen */
+function send(final) {
+  const start = sent, events = EV.slice(sent); sent = EV.length;
+  fetch(CFG.URL, { method:"POST", mode:"no-cors", headers:{ "Content-Type":"text/plain" },
+    body: JSON.stringify({ code:S.id, cond:S.cond, final, pre:S.pre, post:S.post, meta:S.meta, events }) })
+    .catch(e => { console.error(e); sent = Math.min(sent, start); });
+}
 
 const show = html => { app.innerHTML = `<div class="box">${html}</div>`; window.scrollTo(0,0); };
 const formData = f => Object.fromEntries(new FormData(f).entries());
@@ -77,7 +87,7 @@ function pre() {
   <select name="usage" required><option value="">bitte wählen</option><option value="0">nie</option><option value="1">seltener als wöchentlich</option><option value="2">mehrmals pro Woche</option><option value="3">täglich, unter 1 h</option><option value="4">täglich, 1 bis 2 h</option><option value="5">täglich, über 2 h</option></select>
   ${likert("pre_agency","Ich habe beim Scrollen durch Kurzvideos normalerweise das Gefühl, selbst zu entscheiden, wann ich aufhöre.")}
   <button>Weiter</button></form>`);
-  f.onsubmit = e => { e.preventDefault(); S.pre = formData(f); instructions(); };
+  f.onsubmit = e => { e.preventDefault(); S.pre = formData(f); send(false); instructions(); };
 }
 
 function instructions() {
@@ -97,7 +107,7 @@ function startFeed() {
   const feed = document.getElementById("feed");
   const players = {}, counted = new Set(), log = [];
   let total = 0, cur = -1, curStart = 0, cTimer = null;
-  const t0 = Date.now();
+  const t0 = Date.now(); T0 = t0; feeding = true; ev("feed_start");
 
   const io = new IntersectionObserver(es => es.forEach(e => { if (e.isIntersecting) setCurrent(+e.target.dataset.i); }), { threshold: .6 });
 
@@ -122,7 +132,9 @@ function startFeed() {
 
   function leave() {
     if (cur < 0) return;
-    log.push({ i: cur, v: feed.children[cur].dataset.vid, ms: Date.now() - curStart });
+    const vid = feed.children[cur].dataset.vid, dur = Date.now() - curStart;
+    log.push({ i: cur, v: vid, ms: dur });
+    ev("view", { i: cur, vid, dur });
     clearTimeout(cTimer);
   }
 
@@ -142,6 +154,7 @@ function startFeed() {
     cTimer = setTimeout(() => {
       if (cur === i && !counted.has(i)) {
         counted.add(i);
+        ev("count", { i, vid: feed.children[i].dataset.vid, n: counted.size });
         const n = document.getElementById("n"); if (n) n.textContent = counted.size;
       }
     }, CFG.COUNT_MS);
@@ -153,7 +166,10 @@ function startFeed() {
     if (Date.now() - t0 < CFG.SESSION_SECONDS * 1000) return;
     clearInterval(timer); leave();
     Object.values(players).forEach(p => p.destroy && p.destroy());
-    S.feed = { actual_ms: Date.now() - t0, counted: counted.size, visited: log.length, log };
+    ev("feed_end"); feeding = false;
+    S.meta = { actual_s: (Date.now() - t0) / 1000, counted_videos: counted.size, visited_videos: log.length,
+               hidden_tab: S.hidden, count_ms: CFG.COUNT_MS, session_s: CFG.SESSION_SECONDS, ua: navigator.userAgent };
+    send(false);                       // Zwischenstand (Feed fertig, Fragebogen noch offen)
     document.body.classList.remove("feeding");
     post();
   }, 250);
@@ -184,25 +200,17 @@ function post() {
 
 /* ============ Speichern ============ */
 function submit() {
-  const p = S.post, a = S.feed.actual_ms / 1000, est = (+p.est_min) * 60 + (+p.est_sec);
-  const mean = (...k) => k.reduce((s, x) => s + (+p[x]), 0) / k.length;
-  const row = {
-    id: S.id, ts: new Date().toISOString(), condition: S.cond,
-    age: S.pre.age, gender: S.pre.gender, usage: S.pre.usage, pre_agency: S.pre.pre_agency,
-    actual_s: a, est_s: est, diff_s: est - a, ratio: est / a,
-    est_videos: p.est_videos, counted_videos: S.feed.counted, visited_videos: S.feed.visited,
+  const p = S.post, est = (+p.est_min) * 60 + (+p.est_sec), a = S.meta.actual_s;
+  const mean = (...k) => k.reduce((t, x) => t + (+p[x]), 0) / k.length;
+  Object.assign(p, {
+    est_s: est, diff_s: est - a, ratio: est / a,
     agency: mean("agency1","agency2","agency3","agency4"),
-    satisfaction: mean("sat1","sat2"), frustration: mean("frus1","frus2"),
-    agency1: p.agency1, agency2: p.agency2, agency3: p.agency3, agency4: p.agency4,
-    sat1: p.sat1, sat2: p.sat2, frus1: p.frus1, frus2: p.frus2,
-    saw_counter: p.saw_counter, noticed: p.noticed, comment: p.comment,
-    hidden_tab: S.hidden, count_ms: CFG.COUNT_MS, session_s: CFG.SESSION_SECONDS,
-    dwell_log: JSON.stringify(S.feed.log), ua: navigator.userAgent
-  };
-  fetch(CFG.SHEET_URL, { method:"POST", mode:"no-cors", headers:{ "Content-Type":"text/plain" }, body: JSON.stringify(row) })
-    .catch(console.error);
-  const blob = URL.createObjectURL(new Blob([JSON.stringify(row, null, 2)], { type:"application/json" }));
+    satisfaction: mean("sat1","sat2"), frustration: mean("frus1","frus2")
+  });
+  send(true);
+  const blob = URL.createObjectURL(new Blob([JSON.stringify({ code:S.id, cond:S.cond, pre:S.pre, post:S.post, meta:S.meta, events:EV }, null, 2)], { type:"application/json" }));
   show(`<h1>Danke für deine Teilnahme!</h1><p>Deine Antworten wurden gespeichert. Du kannst das Fenster jetzt schließen.</p>
+  <p>Dein anonymer Code: <b>${S.id}</b></p>
   <p style="color:var(--muted);font-size:.85rem">Nur falls die Forschenden es verlangen: <a href="${blob}" download="daten_${S.id}.json">Backup herunterladen</a></p>`);
 }
 
